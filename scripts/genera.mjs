@@ -18,6 +18,18 @@ const json = async (url, api = false) => {
   return r.json();
 };
 
+// La Protezione Civile carica i file del bollettino uno alla volta, in 1-2 minuti:
+// se uno non c'è ancora (404) si aspetta e si riprova, invece di fallire.
+async function jsonAttesa(url, tentativi = 8, pausa = 20000) {
+  for (let n = 1; ; n++) {
+    try { return await json(url); } catch (e) {
+      if (!e.message.startsWith('404') || n === tentativi) throw e;
+      console.log(`File non ancora pubblicato, riprovo (${n}/${tentativi - 1}): ${url}`);
+      await new Promise((ok) => setTimeout(ok, pausa));
+    }
+  }
+}
+
 async function ultimoId() {
   const trova = (c) => (c.files || []).map((f) => /^files\/(?:[a-z]+\/)?(\d{8}_\d{4})[._]/.exec(f.filename)?.[1]).filter(Boolean).sort().pop();
   let id = trova(await json(`${API}/commits/master`, true));
@@ -74,11 +86,11 @@ function zoneDaTopo(topo) {
 const id = await ultimoId();
 const vecchio = fs.existsSync('allerte.json') ? JSON.parse(fs.readFileSync('allerte.json', 'utf8')) : null;
 if (vecchio?.id === id && !process.env.FORZA) { console.log(`Nessun bollettino nuovo (${id})`); process.exit(0); }
-const meta = await json(`${RAW}/${id}.json`);
+const meta = await jsonAttesa(`${RAW}/${id}.json`);
 const oggi = `${id.slice(0, 4)}-${id.slice(4, 6)}-${id.slice(6, 8)}`;
 const domani = new Date(Date.UTC(+id.slice(0, 4), +id.slice(4, 6) - 1, +id.slice(6, 8) + 1)).toISOString().slice(0, 10);
-const giorni = { [oggi]: zoneDaTopo(await json(meta.today?.topo_json || `${RAW}/topojson/${id}_today.json`)) };
-try { giorni[domani] = zoneDaTopo(await json(meta.tomorrow?.topo_json || `${RAW}/topojson/${id}_tomorrow.json`)); } catch (e) { console.warn('domani non disponibile', e.message); }
+const giorni = { [oggi]: zoneDaTopo(await jsonAttesa(meta.today?.topo_json || `${RAW}/topojson/${id}_today.json`)) };
+try { giorni[domani] = zoneDaTopo(await jsonAttesa(meta.tomorrow?.topo_json || `${RAW}/topojson/${id}_tomorrow.json`)); } catch (e) { console.warn('domani non disponibile', e.message); }
 const out = { formato: 1, id, nome: meta.name || `Bollettino ${id}`, emesso: meta.date || null, generato: new Date().toISOString(),
   fonte: 'Dipartimento della Protezione Civile - bollettino di criticità (CC BY 4.0)', giorni };
 fs.writeFileSync('allerte.json', JSON.stringify(out));
